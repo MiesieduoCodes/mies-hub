@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "mies-hub",
+  "productName": "Mies Hub",
   "version": "0.1.0",
   "identifier": "com.mies.hub",
   "build": {
@@ -12,9 +12,9 @@
   "app": {
     "windows": [
       {
-        "title": "mies-hub",
-        "width": 800,
-        "height": 600
+        "title": "Mies Hub",
+        "width": 900,
+        "height": 760
       }
     ],
     "security": {

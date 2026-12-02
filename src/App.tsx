@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import Devices from "./Devices";
+import Pairing from "./Pairing";
 
 type Disk = { name: string; mount: string; total: number; free: number };
 type DupGroup = { size: number; hash: string; files: string[] };
@@ -110,6 +111,8 @@ export default function App() {
           </div>
         );
       })}
+
+      <Pairing />
 
       <Devices />
 

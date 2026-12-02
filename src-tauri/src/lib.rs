@@ -106,6 +106,12 @@ async fn send_file(addr: String, path: String) -> Result<String, String> {
         .map_err(|e| e.to_string())?
 }
 
+#[tauri::command]
+fn get_pair_code() -> String { net::get_key() }
+
+#[tauri::command]
+fn set_pair_code(code: String) -> Result<(), String> { net::set_key(&code) }
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let peers: net::Peers = Default::default();
@@ -121,7 +127,8 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            get_disks, scan_duplicates, delete_files, get_peers, send_file
+            get_disks, scan_duplicates, delete_files, get_peers, send_file,
+            get_pair_code, set_pair_code
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
