@@ -10,8 +10,6 @@ type ScanResult = { files_scanned: number; groups: DupGroup[] };
 const gb = (b: number) => (b / 1024 ** 3).toFixed(1) + " GB";
 const mb = (b: number) => (b / 1024 ** 2).toFixed(1) + " MB";
 
-export default function App() {
-
 const css = `
 :root { --bg:#0f1115; --card:#181b22; --text:#e6e8ee; --muted:#9aa3b2; --border:#2a2f3a; color-scheme: dark; }
 html, body { margin:0; background:var(--bg); color:var(--text); }
@@ -20,6 +18,8 @@ button, input { background:var(--card); color:var(--text); border:1px solid var(
 button:disabled { opacity:.5; cursor:default; }
 input[type=checkbox] { padding:0; accent-color:#3b82f6; }
 `;
+
+export default function App() {
   const [disks, setDisks] = useState<Disk[]>([]);
   const [folder, setFolder] = useState<string | null>(null);
   const [minMb, setMinMb] = useState(1);
@@ -59,7 +59,6 @@ input[type=checkbox] { padding:0; accent-color:#3b82f6; }
     setSelected(s);
   }
 
-  // Keep the first copy in each group, select the rest
   function selectExtras() {
     if (!result) return;
     setSelected(new Set(result.groups.flatMap((g) => g.files.slice(1))));
@@ -94,7 +93,7 @@ input[type=checkbox] { padding:0; accent-color:#3b82f6; }
 
   return (
     <main style={{ fontFamily: "system-ui", padding: 24 }}>
-            <style>{css}</style>
+      <style>{css}</style>
       <h1>Mies Hub</h1>
 
       <h2>Storage</h2>
@@ -104,15 +103,16 @@ input[type=checkbox] { padding:0; accent-color:#3b82f6; }
         return (
           <div key={d.mount} style={{ marginBottom: 16 }}>
             <strong>{d.mount}</strong> {d.name}
-            <div style={{ background: "#ddd", height: 10, borderRadius: 5 }}>
+            <div style={{ background: "var(--border)", height: 10, borderRadius: 5 }}>
               <div style={{ width: `${pct}%`, background: "#3b82f6", height: 10, borderRadius: 5 }} />
             </div>
             <small>{gb(used)} used of {gb(d.total)} · {gb(d.free)} free</small>
           </div>
         );
       })}
-            <Devices />
-            
+
+      <Devices />
+
       <h2>Duplicates</h2>
       <label>
         Ignore files smaller than{" "}
@@ -131,7 +131,7 @@ input[type=checkbox] { padding:0; accent-color:#3b82f6; }
             Scanned {result.files_scanned} files · {result.groups.length} groups ·{" "}
             <strong>{mb(wasted)} wasted</strong>
           </p>
-          <div style={{ position: "sticky", top: 0, background: "white", padding: "8px 0" }}>
+          <div style={{ position: "sticky", top: 0, background: "var(--bg)", padding: "8px 0" }}>
             <button onClick={selectExtras}>Keep 1 of each, select the rest</button>{" "}
             <button onClick={() => setSelected(new Set())}>Clear</button>{" "}
             <button onClick={deleteSelected} disabled={!selected.size}
@@ -140,7 +140,7 @@ input[type=checkbox] { padding:0; accent-color:#3b82f6; }
             </button>
           </div>
           {result.groups.map((g) => (
-            <div key={g.hash} style={{ border: "1px solid #ccc", borderRadius: 8, padding: 12, marginBottom: 12 }}>
+            <div key={g.hash} style={{ border: "1px solid var(--border)", borderRadius: 8, padding: 12, marginBottom: 12 }}>
               <strong>{g.files.length} copies · {mb(g.size)} each</strong>
               {g.files.map((f) => (
                 <div key={f}>
@@ -155,6 +155,5 @@ input[type=checkbox] { padding:0; accent-color:#3b82f6; }
         </>
       )}
     </main>
-    
   );
 }

@@ -1,4 +1,4 @@
-use axum::{body::Body, extract::Query, routing::post, Router};
+use axum::{body::Body, extract::{Query, State}, routing::post, Router};
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -8,10 +8,11 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
+use tauri::{AppHandle, Emitter};
 use tokio::io::AsyncWriteExt;
 
-pub const PORT: u16 = 47800;
-const DISC_PORT: u16 = 47801;
+pub const PORT: u16 = 48700;
+const DISC_PORT: u16 = 48701;
 
 #[derive(Serialize)]
 pub struct Peer { pub name: String, pub addr: String }
@@ -20,7 +21,11 @@ pub struct Seen { name: String, at: Instant }
 pub type Peers = Arc<Mutex<HashMap<String, Seen>>>;
 
 pub fn device_name() -> String {
-    sysinfo::System::host_name().unwrap_or_else(|_| "mies-device".into())
+    std::env::var("COMPUTERNAME").ok()                        // Windows
+        .or_else(|| std::fs::read_to_string("/etc/hostname").ok()) // Linux
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "mies-device".into())
 }
 
 fn inbox() -> PathBuf {
@@ -29,11 +34,15 @@ fn inbox() -> PathBuf {
     dir
 }
 
-// ---------- Receiving files ----------
+// ---------- Receiving ----------
 #[derive(Deserialize)]
 struct UploadQuery { name: String }
 
-async fn upload(Query(q): Query<UploadQuery>, body: Body) -> Result<String, String> {
+async fn upload(
+    State(app): State<AppHandle>,
+    Query(q): Query<UploadQuery>,
+    body: Body,
+) -> Result<String, String> {
     let safe = Path::new(&q.name).file_name().ok_or("bad name")?.to_owned();
     let path = inbox().join(safe);
     let mut file = tokio::fs::File::create(&path).await.map_err(|e| e.to_string())?;
@@ -42,18 +51,24 @@ async fn upload(Query(q): Query<UploadQuery>, body: Body) -> Result<String, Stri
         let chunk = chunk.map_err(|e| e.to_string())?;
         file.write_all(&chunk).await.map_err(|e| e.to_string())?;
     }
-    Ok(path.to_string_lossy().into_owned())
+    let saved = path.to_string_lossy().into_owned();
+    let _ = app.emit("file-received", saved.clone());
+    Ok(saved)
 }
 
-pub async fn serve() {
-    let app = Router::new()
+pub async fn serve(app: AppHandle) {
+    let router = Router::new()
         .route("/upload", post(upload))
-        .layer(axum::extract::DefaultBodyLimit::disable());
-    let listener = tokio::net::TcpListener::bind(("0.0.0.0", PORT)).await.expect("port busy");
-    axum::serve(listener, app).await.unwrap();
+        .layer(axum::extract::DefaultBodyLimit::disable())
+        .with_state(app);
+    let Ok(listener) = tokio::net::TcpListener::bind(("0.0.0.0", PORT)).await else {
+        eprintln!("Mies: port {PORT} busy, is another copy running?");
+        return;
+    };
+    axum::serve(listener, router).await.unwrap();
 }
 
-// ---------- Sending files ----------
+// ---------- Sending ----------
 pub fn send(addr: &str, path: &str) -> Result<String, String> {
     let p = Path::new(path);
     let name = p.file_name().ok_or("bad path")?.to_string_lossy().into_owned();
@@ -65,14 +80,14 @@ pub fn send(addr: &str, path: &str) -> Result<String, String> {
     resp.into_string().map_err(|e| e.to_string())
 }
 
-// ---------- Finding each other ----------
+// ---------- Discovery ----------
 pub fn start_discovery(peers: Peers) {
     let me = device_name();
     let tx_name = me.clone();
 
     std::thread::spawn(move || {
-        let sock = UdpSocket::bind("0.0.0.0:0").unwrap();
-        sock.set_broadcast(true).unwrap();
+        let Ok(sock) = UdpSocket::bind("0.0.0.0:0") else { return };
+        let _ = sock.set_broadcast(true);
         loop {
             let _ = sock.send_to(format!("MIES|{}", tx_name).as_bytes(), ("255.255.255.255", DISC_PORT));
             std::thread::sleep(Duration::from_secs(2));
@@ -80,7 +95,10 @@ pub fn start_discovery(peers: Peers) {
     });
 
     std::thread::spawn(move || {
-        let sock = UdpSocket::bind(("0.0.0.0", DISC_PORT)).unwrap();
+        let Ok(sock) = UdpSocket::bind(("0.0.0.0", DISC_PORT)) else {
+            eprintln!("Mies: discovery port {DISC_PORT} busy");
+            return;
+        };
         let mut buf = [0u8; 256];
         loop {
             if let Ok((n, src)) = sock.recv_from(&mut buf) {

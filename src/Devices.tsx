@@ -1,12 +1,21 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
-
+import { listen } from "@tauri-apps/api/event";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
 type Peer = { name: string; addr: string };
 
 export default function Devices() {
   const [peers, setPeers] = useState<Peer[]>([]);
   const [status, setStatus] = useState("");
+    const [received, setReceived] = useState<string[]>([]);
+
+  useEffect(() => {
+    const un = listen<string>("file-received", (e) =>
+      setReceived((r) => [e.payload, ...r].slice(0, 10))
+    );
+    return () => { un.then((f) => f()); };
+  }, []);
 
   useEffect(() => {
     const tick = () => invoke<Peer[]>("get_peers").then(setPeers);
@@ -38,6 +47,16 @@ export default function Devices() {
         </div>
       ))}
       {status && <p><small>{status}</small></p>}
+            {received.length > 0 && (
+        <>
+          <h3>Received</h3>
+          {received.map((f) => (
+            <div key={f}>
+              <button onClick={() => revealItemInDir(f)}>📂</button> <small>{f}</small>
+            </div>
+          ))}
+        </>
+      )}
     </>
   );
 }

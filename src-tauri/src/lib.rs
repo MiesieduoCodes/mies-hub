@@ -1,4 +1,5 @@
 mod net;
+
 use serde::Serialize;
 use std::collections::HashMap;
 use std::fs::File;
@@ -18,16 +19,25 @@ struct ScanResult { files_scanned: usize, groups: Vec<DupGroup> }
 
 #[tauri::command]
 fn get_disks() -> Vec<DiskInfo> {
-    let disks = match Disks::new_with_refreshed_list() {
-        Ok(d) => d,
-        Err(_) => return Vec::new(),
+    let mut out: Vec<DiskInfo> = match Disks::new_with_refreshed_list() {
+        Ok(disks) => disks.iter().map(|d| DiskInfo {
+            name: d.name().to_string_lossy().into_owned(),
+            mount: d.mount_point().to_string_lossy().into_owned(),
+            total: d.total_space(),
+            free: d.available_space(),
+        }).collect(),
+        Err(_) => Vec::new(),
     };
-    disks.last().iter().map(|d| DiskInfo {
-        name: d.name().to_string_lossy().into_owned(),
-        mount: d.mount_point().to_string_lossy().into_owned(),
-        total: d.total_space(),
-        free: d.available_space(),
-    }).collect()
+
+    #[cfg(unix)]
+    if !out.iter().any(|d| d.mount == "/") {
+        if let (Ok(total), Ok(free)) = (fs2::total_space("/"), fs2::available_space("/")) {
+            out.insert(0, DiskInfo { name: "System".into(), mount: "/".into(), total, free });
+        }
+    }
+
+    out.retain(|d| d.total > 4 * 1024 * 1024 * 1024);
+    out
 }
 
 fn hash_file(path: &PathBuf) -> Option<String> {
@@ -83,6 +93,7 @@ fn delete_files(paths: Vec<String>) -> Result<usize, String> {
     trash::delete_all(&paths).map_err(|e| e.to_string())?;
     Ok(paths.len())
 }
+
 #[tauri::command]
 fn get_peers(peers: tauri::State<net::Peers>) -> Vec<net::Peer> {
     net::list(&peers)
@@ -104,8 +115,8 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(peers)
-        .setup(move |_| {
-            tauri::async_runtime::spawn(net::serve());
+        .setup(move |app| {
+            tauri::async_runtime::spawn(net::serve(app.handle().clone()));
             net::start_discovery(disc.clone());
             Ok(())
         })
