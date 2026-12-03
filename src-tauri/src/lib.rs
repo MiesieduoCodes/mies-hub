@@ -9,16 +9,14 @@ use sysinfo::Disks;
 use walkdir::WalkDir;
 
 #[derive(Serialize)]
-struct DiskInfo { name: String, mount: String, total: u64, free: u64 }
-
-#[derive(Serialize)]
 struct DupGroup { size: u64, hash: String, files: Vec<String> }
 
 #[derive(Serialize)]
 struct ScanResult { files_scanned: usize, groups: Vec<DupGroup> }
 
-#[tauri::command]
-fn get_disks() -> Vec<DiskInfo> {
+use net::DiskInfo;
+
+pub fn disks() -> Vec<DiskInfo> {
     let mut out: Vec<DiskInfo> = match Disks::new_with_refreshed_list() {
         Ok(disks) => disks.iter().map(|d| DiskInfo {
             name: d.name().to_string_lossy().into_owned(),
@@ -95,15 +93,63 @@ fn delete_files(paths: Vec<String>) -> Result<usize, String> {
 }
 
 #[tauri::command]
+fn get_disks() -> Vec<DiskInfo> { disks() }
+
+#[tauri::command]
 fn get_peers(peers: tauri::State<net::Peers>) -> Vec<net::Peer> {
     net::list(&peers)
 }
 
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
+}
+
+/// Info about a device. `addr` = None means this computer.
+#[tauri::command]
+async fn device_info(addr: Option<String>) -> Result<serde_json::Value, String> {
+    blocking(move || match addr {
+        None => serde_json::to_value(net::info()).map_err(|e| e.to_string()),
+        Some(a) => net::remote_json(&a, "/info", None),
+    }).await
+}
+
+/// List a folder on a device ("" = its drives/top level).
+#[tauri::command]
+async fn list_dir(addr: Option<String>, path: String) -> Result<serde_json::Value, String> {
+    blocking(move || match addr {
+        None => net::ls(&path).and_then(|l| serde_json::to_value(l).map_err(|e| e.to_string())),
+        Some(a) => net::remote_json(&a, "/ls", Some(&path)),
+    }).await
+}
+
+/// Copy a file from another device into Downloads/Mies.
+#[tauri::command]
+async fn fetch_file(addr: String, path: String) -> Result<String, String> {
+    blocking(move || net::fetch(&addr, &path)).await
+}
+
+/// Copy local files into a folder on another device.
+#[tauri::command]
+async fn put_files(addr: String, dir: String, paths: Vec<String>) -> Result<usize, String> {
+    blocking(move || {
+        for p in &paths { net::put(&addr, &dir, p)?; }
+        Ok(paths.len())
+    }).await
+}
+
 #[tauri::command]
 async fn send_file(addr: String, path: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || net::send(&addr, &path))
-        .await
-        .map_err(|e| e.to_string())?
+    blocking(move || net::send(&addr, &path)).await
+}
+
+#[tauri::command]
+fn open_local(path: String) -> Result<(), String> {
+    tauri_plugin_opener::open_path(path, None::<&str>).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn reveal_local(path: String) -> Result<(), String> {
+    tauri_plugin_opener::reveal_item_in_dir(path).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -112,23 +158,28 @@ fn get_pair_code() -> String { net::get_key() }
 #[tauri::command]
 fn set_pair_code(code: String) -> Result<(), String> { net::set_key(&code) }
 
+#[tauri::command]
+fn whoami() -> String { net::device_name() }
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let peers: net::Peers = Default::default();
     let disc = peers.clone();
+    let srv = peers.clone();
 
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(peers)
         .setup(move |app| {
-            tauri::async_runtime::spawn(net::serve(app.handle().clone()));
+            tauri::async_runtime::spawn(net::serve(app.handle().clone(), srv.clone()));
             net::start_discovery(disc.clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             get_disks, scan_duplicates, delete_files, get_peers, send_file,
-            get_pair_code, set_pair_code
+            get_pair_code, set_pair_code, whoami,
+            device_info, list_dir, fetch_file, put_files, open_local, reveal_local
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

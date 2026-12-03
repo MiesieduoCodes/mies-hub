@@ -1,29 +1,41 @@
 import { useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { api } from "./api";
 
-export default function Pairing() {
+export default function Pairing({ toast }: { toast: (m: string) => void }) {
   const [code, setCode] = useState("");
+  const [editing, setEditing] = useState(false);
   const [input, setInput] = useState("");
-  const [msg, setMsg] = useState("");
 
-  useEffect(() => { invoke<string>("get_pair_code").then(setCode); }, []);
+  useEffect(() => { api.getCode().then(setCode); }, []);
 
   async function save() {
-    if (!/^\d{6}$/.test(input)) return setMsg("Code must be 6 digits");
-    await invoke("set_pair_code", { code: input });
-    setCode(input);
-    setInput("");
-    setMsg("Saved ✓");
+    if (!/^\d{6}$/.test(input)) return toast("Code must be 6 digits");
+    try {
+      await api.setCode(input);
+      setCode(input);
+      setEditing(false);
+      setInput("");
+      toast("Pairing code saved");
+    } catch (e) {
+      toast(String(e));
+    }
   }
 
   return (
-    <>
-      <h2>Pairing</h2>
-      <p>This device's code: <strong style={{ fontSize: 22, letterSpacing: 4 }}>{code}</strong></p>
-      <input placeholder="Enter code from another device" value={input}
-        onChange={(e) => setInput(e.target.value)} maxLength={6} />{" "}
-      <button onClick={save}>Use this code</button>
-      {msg && <small> {msg}</small>}
-    </>
+    <div className="pairing">
+      <small className="muted">Pairing code</small>
+      {editing ? (
+        <div className="pair-edit">
+          <input autoFocus value={input} maxLength={6} inputMode="numeric" placeholder="6 digits"
+            onChange={(e) => setInput(e.target.value.replace(/\D/g, ""))}
+            onKeyDown={(e) => e.key === "Enter" && save()} />
+          <button className="primary" onClick={save}>Save</button>
+        </div>
+      ) : (
+        <button className="code" onClick={() => { setEditing(true); setInput(code); }} title="Use the same code on every device">
+          {code.split("").join(" ")} <span className="muted">✎</span>
+        </button>
+      )}
+    </div>
   );
 }

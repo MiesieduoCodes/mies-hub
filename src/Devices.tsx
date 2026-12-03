@@ -1,62 +1,48 @@
 import { useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { open } from "@tauri-apps/plugin-dialog";
-import { listen } from "@tauri-apps/api/event";
-import { revealItemInDir } from "@tauri-apps/plugin-opener";
-type Peer = { name: string; addr: string };
+import { api, Peer } from "./api";
 
-export default function Devices() {
+export type Place = { kind: "device"; addr: string | null; name: string } | { kind: "dupes" };
+
+type Props = { place: Place; setPlace: (p: Place) => void };
+
+export default function Devices({ place, setPlace }: Props) {
+  const [me, setMe] = useState("This PC");
   const [peers, setPeers] = useState<Peer[]>([]);
-  const [status, setStatus] = useState("");
-    const [received, setReceived] = useState<string[]>([]);
 
+  useEffect(() => { api.whoami().then(setMe); }, []);
   useEffect(() => {
-    const un = listen<string>("file-received", (e) =>
-      setReceived((r) => [e.payload, ...r].slice(0, 10))
-    );
-    return () => { un.then((f) => f()); };
-  }, []);
-
-  useEffect(() => {
-    const tick = () => invoke<Peer[]>("get_peers").then(setPeers);
+    const tick = () => api.peers().then(setPeers).catch(() => {});
     tick();
     const id = setInterval(tick, 2000);
     return () => clearInterval(id);
   }, []);
 
-  async function sendTo(p: Peer) {
-    const files = await open({ multiple: true });
-    if (!files) return;
-    const list = Array.isArray(files) ? files : [files];
-    for (const [i, f] of list.entries()) {
-      setStatus(`Sending ${i + 1}/${list.length} to ${p.name}…`);
-      try { await invoke("send_file", { addr: p.addr, path: f }); }
-      catch (e) { setStatus(`Failed: ${e}`); return; }
-    }
-    setStatus(`Sent ${list.length} file(s) to ${p.name} ✓`);
-  }
+  // If the device we're looking at drops off, keep the view but show it offline.
+  const isOn = (addr: string | null) => place.kind === "device" && place.addr === addr;
 
   return (
-    <>
-      <h2>Devices</h2>
-      {peers.length === 0 && <p><small>Looking for other Mies devices…</small></p>}
+    <nav className="devices">
+      <div className="label">This device</div>
+      <button className={`dev ${isOn(null) ? "on" : ""}`} onClick={() => setPlace({ kind: "device", addr: null, name: me })}>
+        <span className="dev-ico">💻</span>
+        <span className="dev-text"><strong>{me}</strong><small>This PC</small></span>
+      </button>
+
+      <div className="label">Nearby <span className="count">{peers.length}</span></div>
+      {peers.length === 0 && <p className="hint">Looking for devices on your Wi-Fi…</p>}
       {peers.map((p) => (
-        <div key={p.addr} style={{ border: "1px solid var(--border)", borderRadius: 8, padding: 12, marginBottom: 8, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-          <span><strong>{p.name}</strong> <small>{p.addr}</small></span>
-          <button onClick={() => sendTo(p)}>Send files</button>
-        </div>
+        <button key={p.addr} className={`dev ${isOn(p.addr) ? "on" : ""}`}
+          onClick={() => setPlace({ kind: "device", addr: p.addr, name: p.name })}>
+          <span className="dev-ico">{p.kind === "phone" ? "📱" : "💻"}<i className="dot" /></span>
+          <span className="dev-text"><strong>{p.name}</strong><small>{p.addr.split(":")[0]}</small></span>
+        </button>
       ))}
-      {status && <p><small>{status}</small></p>}
-            {received.length > 0 && (
-        <>
-          <h3>Received</h3>
-          {received.map((f) => (
-            <div key={f}>
-              <button onClick={() => revealItemInDir(f)}>📂</button> <small>{f}</small>
-            </div>
-          ))}
-        </>
-      )}
-    </>
+
+      <div className="label">Tools</div>
+      <button className={`dev ${place.kind === "dupes" ? "on" : ""}`} onClick={() => setPlace({ kind: "dupes" })}>
+        <span className="dev-ico">🧹</span>
+        <span className="dev-text"><strong>Duplicates</strong><small>Free up space</small></span>
+      </button>
+    </nav>
   );
 }
